@@ -22,7 +22,10 @@ if ($PSVersionTable.PSEdition -ne 'Desktop') {
 }
 $utf8 = New-Object Text.UTF8Encoding($false, $true)
 $libraryRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
-$roles = @('codebase-explorer','security-reviewer','qa-auditor','ui-ux-designer')
+# All role-driven paths, manifest requirements, hashes and transactions use this catalog.
+$reviewers = @('codebase-explorer','security-reviewer','qa-auditor','ui-ux-designer')
+$implementers = @('application-implementer','frontend-implementer','test-engineer')
+$roles = $reviewers + $implementers
 $allComponents = @('tech-lead-codex','tech-lead-claude') + $roles + @('shared-instructions')
 $knownPaths = @('AGENTS.md','CLAUDE.md','.ai-infra/instructions/AGENTS.md','.ai-infra/instructions/CLAUDE.md')
 foreach ($role in $roles) { $knownPaths += ".codex/agents/$role.toml", ".claude/agents/$role.md" }
