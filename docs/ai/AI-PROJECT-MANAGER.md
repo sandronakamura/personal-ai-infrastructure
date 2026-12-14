@@ -15,8 +15,8 @@ Python 3.11+ é necessário apenas para a suíte de testes.
 ai-infra/
   version.txt
   templates/
-    codex/agents/        quatro TOMLs universais
-    claude/agents/       quatro agentes Markdown universais
+    codex/agents/        sete TOMLs universais
+    claude/agents/       sete agentes Markdown universais
     instructions/
       AGENTS.md          política compartilhada e Tech Lead
       CLAUDE.md          entrada do Tech Lead Claude
@@ -28,13 +28,14 @@ scripts/ai/
 O script resolve a biblioteca relativamente à própria localização. Para usá-lo
 fora deste checkout, mantenha essa estrutura em uma distribuição separada.
 Ele não importa código da aplicação nem usa os especialistas específicos OMNI.
-As definições existentes de agentes, instruções e Skills foram preservadas.
+A migração 1.0.0 preservou as definições originais. A evolução 1.1.0 atualiza
+agentes e instruções; Skills permanecem independentes e não são alteradas.
 
 Em um projeto ativado, instala por padrão:
 
 ```text
-.codex/agents/{codebase-explorer,security-reviewer,qa-auditor,ui-ux-designer}.toml
-.claude/agents/{codebase-explorer,security-reviewer,qa-auditor,ui-ux-designer}.md
+.codex/agents/{codebase-explorer,security-reviewer,qa-auditor,ui-ux-designer,application-implementer,frontend-implementer,test-engineer}.toml
+.claude/agents/{codebase-explorer,security-reviewer,qa-auditor,ui-ux-designer,application-implementer,frontend-implementer,test-engineer}.md
 .ai-infra/instructions/{AGENTS,CLAUDE}.md
 .ai-infra/project.json
 AGENTS.md                 bloco de integração acrescentado
@@ -44,7 +45,7 @@ CLAUDE.md                 bloco de integração acrescentado
 O manifesto é a fonte de ativação local: schema, identificador, enabled,
 versão, componentes, caminhos relativos/hashes SHA-256 e atualização em UTC.
 Agentes e instruções consultam esse manifesto; o registro pessoal não concede
-ativação nem substitui instruções locais. Não há quinto agente Tech Lead:
+ativação nem substitui instruções locais. Não há agente adicional Tech Lead:
 a conversa principal de cada ferramenta assume a função quando selecionada.
 
 O registro `%USERPROFILE%\.ai-infra\projects.json` mantém apenas metadados:
@@ -106,8 +107,9 @@ $components = @('tech-lead-codex', 'codebase-explorer', 'shared-instructions')
 ```
 
 Componentes aceitos: `tech-lead-codex`, `tech-lead-claude`, `codebase-explorer`,
-`security-reviewer`, `qa-auditor`, `ui-ux-designer`, `shared-instructions`.
-Sem `-Components`, a primeira ativação seleciona todos; instalações existentes
+`security-reviewer`, `qa-auditor`, `ui-ux-designer`, `application-implementer`,
+`frontend-implementer`, `test-engineer`, `shared-instructions`.
+Sem `-Components`, a primeira ativação seleciona os dez componentes; instalações existentes
 preservam a seleção. `-Components` só é aceito por `enable` e representa a seleção
 completa desejada. Desmarcar componentes preserva seus arquivos e hashes; seus
 guardas consultam a seleção atual. Especialistas são instalados somente para
@@ -334,7 +336,7 @@ ausentes, registro inválido e preservação do estado desabilitado em update.
 
 | Aceite solicitado | Evidência sintética |
 |---|---|
-| Projeto vazio | Doze arquivos gerenciados, oito agentes e conferência dos hashes |
+| Projeto vazio (1.1.0) | Dezoito arquivos gerenciados, quatorze agentes e conferência dos hashes |
 | AGENTS.md existente | Bloqueio sem revisão explícita; prefixo com BOM/CRLF preservado |
 | CLAUDE.md existente | Conteúdo local preservado após revisão da integração |
 | Conflitos de nomes | Agente não gerenciado bloqueia todo o plano |
@@ -534,3 +536,212 @@ Para repetir a suíte serialmente: `python -B scripts/ai/validate-ai-infra.py`.
 Validação direta do Tech Lead, sem delegação sob workspace-write. A revisão
 independente final e os gates de utilização real continuam pendentes; os
 resultados autorizam prosseguir com a revisão e com testes sintéticos controlados.
+
+## Arquitetura 1.1.0: análise, aprovação e implementação
+
+A versão 1.1.0 é uma evolução aditiva da biblioteca: preserva os comandos,
+schemaVersion=1, sete componentes originais e mecanismos de integridade. Não
+havia política SemVer formal; adota-se incremento minor para os três novos
+componentes opt-in em instalações existentes. A política dos Tech Leads muda:
+mesmo alterações pequenas exigem entendimento e confirmação do escopo antes de
+escrever. Quem dependia de implementação imediata deve revisar esse novo fluxo.
+O histórico de validação acima descreve versões anteriores e permanece preservado.
+
+A conversa principal atua como Tech Lead. Seleciona automaticamente apenas os
+revisores pertinentes: codebase-explorer para arquitetura/caminhos/dependências;
+security-reviewer para segurança, autorização e integrações; qa-auditor para
+regressões/estratégia de testes; ui-ux-designer para interface/acessibilidade/design.
+Os quatro continuam exclusivamente responsáveis por análise, investigação,
+evidências e recomendações, inclusive na revisão final. Nunca editam, implementam,
+criam funcionalidades, fazem commit/push ou subdelegam.
+
+Na **Fase A**, ninguém modifica arquivos ou executa comandos com efeitos de
+escrita. Os revisores entregam arquivos/símbolos, evidências, problemas, riscos,
+melhorias e recomendações. O Tech Lead consolida objetivo, escopo, arquivos
+afetados, solução, complexidade, dependências, riscos, testes e critérios de aceite.
+Espera aprovação explícita, como “Pode implementar” ou “Aprovado, execute o plano”.
+Análise, auditoria, brainstorming, sugestões, silêncio e aprovação dos revisores
+não autorizam implementação. Mudança material de escopo exige nova aprovação.
+
+Na **Fase B**, o Tech Lead atribui tarefas somente aos implementadores necessários:
+
+| Agente | Escopo e limites |
+|---|---|
+| application-implementer | Backend, APIs, Server Actions, regras, persistência, integrações, processamento e refatoração de serviços; frontend exige delegação específica |
+| frontend-implementer | Interfaces, componentes, design system, UX/UI, responsividade, acessibilidade, estados e APIs existentes; preserva identidade visual; regras/persistência exigem delegação específica |
+| test-engineer | Testes unitários, integração e E2E, fixtures sintéticas, validação autorizada, regressões, cobertura e evidências; não altera produção para fazer testes passarem |
+
+Cada handoff contém aprovação explícita e escopo aprovado, tarefa, critérios de
+aceite, arquivos sob propriedade exclusiva, dependências e comandos autorizados.
+Um único agente possui cada arquivo por vez; arquivos compartilhados exigem
+serialização e transferência explícita após o escritor anterior terminar.
+Paralelismo só ocorre em tarefas independentes. Os agentes devolvem resumo,
+arquivos/símbolos alterados, comandos/exit codes, evidências/skips, critérios
+atendidos, riscos e pendências. Não subdelegam. O Tech Lead integra, valida,
+solicita revisores independentes pertinentes sobre a entrega estável, coordena
+correções de regressões aprovadas e apresenta o resultado. Papel indisponível
+é uma lacuna declarada; trabalho direto não conta como revisão independente.
+
+### Permissões e compatibilidade dos produtos
+
+Referências consultadas em 2026-12-13:
+[agentes Codex](https://learn.chatgpt.com/docs/agent-configuration/subagents),
+[schema da versão 0.177.4](https://github.com/openai/codex/blob/rust-v0.177.4/codex-rs/core/config.schema.json)
+e [subagentes Claude Code](https://code.claude.com/docs/en/sub-agents).
+
+**Codex CLI 0.177.4:** os sete TOMLs independentes contêm `name`, `description`
+e `developer_instructions`. A tabela `features` usa campos reconhecidos pelo
+schema publicado da versão. Não existe campo fictício `capabilities` nem
+configuração individual de sandbox/approval. Implementadores mantêm shell para
+execução autorizada e herdam ferramentas de edição da sessão. Revisores reduzem
+`apps`, `plugins`, `memories` e `request_permissions_tool` a false. Mantêm
+`shell_tool=true`, pois leitura/busca local no CLI pode depender do shell; false
+só é apropriado após verificar ferramentas equivalentes de leitura. Essa
+redução não elimina ferramentas herdadas de edição ou MCPs. Ausência de escrita
+e subdelegação no Codex é restrição comportamental, limitada pelas permissões
+efetivas herdadas; não constitui isolamento técnico. Não se exige mais uma
+sessão read-only/never para toda delegação.
+
+**Claude Code 2.1.346:** os sete arquivos têm frontmatter explícito. Revisores
+recebem somente `Read, Grep, Glob`; implementadores recebem
+`Read, Grep, Glob, Edit, Write, Bash`. Nenhum recebe `Agent`. Bash é limitado
+pelas instruções às tarefas/comandos autorizados; a allowlist não o transforma
+em shell somente de validação. Não há modo de bypass ou substituição de
+política de permissões no frontmatter. Os modelos usam `model: inherit`.
+
+Codex omite `model`/esforço para usar a seleção herdada; defaults explícitos da
+sessão ainda prevalecem. Um modelo mais forte pode ser solicitado pelo usuário
+para revisão específica, sem mudar configuração global. Disponibilidade precisa
+ser confirmada no runtime. Produção, publicação, deploy, bancos reais, migrations
+e operações externas continuam exigindo autorização específica. Dados reais,
+credenciais e testes destrutivos são vedados ao Test Engineer.
+
+A aprovação humana, a propriedade de arquivos e a ativação pelo manifesto são
+políticas de instrução; o gerenciador não intercepta chamadas das ferramentas
+nem implementa um motor de aprovação. Testes estáticos verificam esses contratos
+textuais, sem provar obediência de modelos. Sandbox e allowlists efetivas do
+produto continuam sendo os limites técnicos disponíveis.
+
+### Verificação nativa em fixtures
+
+Em 2026-12-13, binários instalados foram consultados por `--version`/`--help`.
+O wrapper npm do Codex falhou por EPERM ao resolver o perfil no ambiente restrito;
+o executável nativo confirmou `codex-cli 0.177.4`. Claude confirmou `2.1.346`.
+
+Foram usados projeto e perfis sintéticos em `.ai-audit/native-discovery`, sem
+credenciais reais, configurações pessoais ou projetos externos. Provedores HTTP
+simulados em loopback capturaram o catálogo/ferramentas e rejeitaram todas as
+solicitações com HTTP 400 intencional, antes de qualquer execução de modelo.
+O exit 1 desses probes é a rejeição esperada, não aprovação de uma tarefa de IA.
+
+| Evidência | Codex 0.177.4 | Claude Code 2.1.346 |
+|---|---|---|
+| Arquivos encontrados | Sete TOMLs válidos | Sete arquivos com frontmatter válido |
+| Descoberta/seleção nativa | Os sete nomes e descrições apareceram em `spawn_agent.agent_type`, na lista `Available roles` | Os sete nomes foram selecionados individualmente com `--agent`; suas instruções apareceram no pedido capturado |
+| Ferramentas | Catálogo de delegação confirmado; features efetivas de um filho não foram exercitadas | Quatro revisores: Read/Grep/Glob; três implementadores: Read/Grep/Glob/Edit/Write/Bash; nenhum Agent |
+| Subagentes iniciados | Zero | Zero |
+| Subagentes utilizados em tarefas | Zero | Zero |
+
+Claude acrescentou também o placeholder nativo `DeferredToolPlaceholder`; isso
+não foi concedido pelo frontmatter e não foi exercitado. Essa observação não
+comprova toda superfície dinâmica futura. A seleção com `--agent` avalia a
+definição como agente da sessão principal, sem provar uma chamada do coordenador
+ao subagente. O `codex debug prompt-input` também foi tentado: saída válida,
+mas sem catálogo de agentes; não é usado como prova de descoberta.
+
+Esses probes verificam carregamento nativo e, no Claude, resolução inicial das
+allowlists. Não provam obediência ao gate, isolamento, handoff em execução,
+herança real de modelos nem qualidade de implementação/revisão por modelos.
+Os arquivos de evidência locais ficam em `.ai-audit/native-discovery/` e são
+ignorados pelo Git. Nenhuma configuração global foi alterada.
+
+### Atualizar OMNI e PalavraDoSenhor
+
+Procedimento para execução futura, somente com autorização para cada projeto.
+Nenhum desses projetos foi acessado ou alterado nesta entrega. Não use caminhos
+supostos: informe o caminho real explicitamente na ocasião.
+
+```powershell
+$manager = 'C:\Users\sandro.chen\personal-ai-infrastructure\scripts\ai\ai-infra.ps1'
+$project = 'C:\Projetos\ExemploAutorizado' # substituir pelo alvo autorizado
+& $manager status -ProjectPath $project
+& $manager doctor -ProjectPath $project
+& $manager update -ProjectPath $project -WhatIf
+# Revisar diffs; qualquer divergência/ausência exige reconciliação manual.
+& $manager update -ProjectPath $project -Apply
+# Update preserva a seleção anterior e o estado enabled.
+# Para adicionar agentes, copiar a seleção atual do manifesto e acrescentar
+# somente os componentes desejados; -Components representa a seleção completa.
+$manifest = Get-Content -Raw -LiteralPath (Join-Path $project '.ai-infra/project.json') | ConvertFrom-Json
+$selection = @($manifest.components + @('application-implementer','frontend-implementer','test-engineer') | Sort-Object -Unique)
+& $manager enable -ProjectPath $project -Components $selection -Apply -WhatIf
+# Após revisar o plano, com projeto autorizado a ficar ativo:
+& $manager enable -ProjectPath $project -Components $selection -Apply
+& $manager doctor -ProjectPath $project
+```
+
+`update` substitui apenas versões gerenciadas cujos hashes instalados continuam
+íntegros; nunca sobrescreve personalizações ou adota um nome já ocupado. Os
+blocos de integração raiz previamente revisados permanecem byte a byte. A adição
+de agentes é opcional e usa `enable` com a seleção completa, preservando os sete
+componentes anteriores desejados. Especialistas só ganham arquivos para os Tech
+Leads selecionados; componentes não selecionados continuam inativos. `enable`
+reativa o projeto, portanto não o aplique a um projeto desativado sem essa intenção.
+Reabra sessões e verifique descoberta e ferramentas reais antes de delegar.
+Para um projeto ainda não gerenciado, use primeiro `enable -WhatIf`, revise as
+instruções existentes e, se autorizado, `-Apply -ReviewInstructions`.
+
+### Resultado da versão 1.1.0 em 2026-12-13
+
+Branch `feature/two-phase-agent-workflow`, criada de `origin/main` atualizado,
+HEAD/base `fb78f2e95055a83f96642e409bcf7a9b5a030514`. A working tree inicial
+estava limpa. Nenhum commit ou push; nenhuma instalação em projetos reais.
+
+Os **68 métodos** foram executados em quatro lotes independentes, com inventário
+AST conferido sem omissões ou duplicatas: **66 aprovados, zero falhas e dois
+skips**. Os 59 métodos originais foram mantidos; expectativas de contagem,
+versão de atualização e pontos de interrupção foram adaptadas à nova biblioteca.
+
+| Lote | Métodos | Aprovados | Skips | Exit | Duração da suíte |
+|---|---:|---:|---:|---:|---:|
+| 1 | 17 | 17 | 0 | 0 | 523,211 s |
+| 2 | 17 | 16 | 1 | 0 | 392,883 s |
+| 3 | 17 | 16 | 1 | 0 | 368,122 s |
+| 4 | 17 | 17 | 0 | 0 | 355,151 s |
+
+Os skips são symlink recusado pelo Windows com erro 1314 e SUBST não executado.
+Não comprovam suporte. A primeira execução no ambiente restrito teve falhas
+de acesso nos handles `Pin` das fixtures. Após aprovação de execução com acesso
+adequado ao adaptador Windows, a suíte completa acima passou. Não se alterou o
+adaptador ou as políticas do Windows para contornar essas falhas ambientais.
+
+Os nove métodos novos cobrem existência/schema dos sete agentes, frontmatter
+no subconjunto YAML utilizado, papéis distintos, ferramentas, ausência de bypass,
+revisores preservados, contratos textuais das duas fases/aprovação/handoff e
+propriedade exclusiva, dez componentes, seleção individual, desativação lógica,
+conflitos/personalizações, metadados incompletos e atualização de instalação
+sintética 1.0.0 com seleção antiga. A atualização preserva documentos raiz,
+confere hashes e só adiciona os novos agentes após seleção explícita. `WhatIf`
+foi verificado antes da atualização e antes da adição dos componentes.
+
+Parsing PowerShell, AST Python, sete TOMLs, frontmatter, whitespace de todos os
+arquivos fonte (inclusive novos) e `git diff --check`: aprovados. O SHA-256 da
+fonte normalizada do adaptador nativo permaneceu
+`9219011439518b3a278e737f9f80c065e6c49d8f9e5051374d76142ee4e5ff0c`.
+O `.gitignore`, único arquivo rastreado fora do conjunto alterado solicitado,
+preservou seu hash. Os canários sintéticos das cinco Skills e configurações
+pessoais são conferidos byte a byte e por metadados em cada fixture; Skills
+reais não foram copiadas nem alteradas.
+
+Comando público para repetir serialmente:
+`python -B scripts/ai/validate-ai-infra.py`.
+Evidências locais ignoradas pelo Git: `.ai-audit/two-phase-test-inventory.json`,
+`two-phase-batch-{1,2,3,4}.{log,json}`, `two-phase-preservation.json`,
+`two-phase-final-checks.json` e `native-discovery/`. Os JSONs dos lotes registram
+comandos exatos, métodos e exit codes. A execução inicial restrita foi retida
+separadamente em `two-phase-suite.log`.
+
+Revisão desta entrega feita diretamente pelo Tech Lead. Não houve subagentes
+iniciados/utilizados nem revisão independente por modelo. Os probes nativos
+comprovam carregamento conforme a seção anterior, sem provar execução real do
+fluxo, obediência ao gate ou isolamento dos revisores Codex.

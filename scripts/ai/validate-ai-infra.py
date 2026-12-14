@@ -19,6 +19,9 @@ import re
 
 ROOT = Path(__file__).resolve().parents[2]
 POWERSHELL = shutil.which('powershell')
+REVIEWERS = ('codebase-explorer', 'security-reviewer', 'qa-auditor', 'ui-ux-designer')
+IMPLEMENTERS = ('application-implementer', 'frontend-implementer', 'test-engineer')
+ALL_COMPONENTS = ('tech-lead-codex', 'tech-lead-claude', *REVIEWERS, *IMPLEMENTERS, 'shared-instructions')
 
 
 def snapshot(root, *, include_recovery=False):
@@ -118,13 +121,13 @@ class ManagerTests(unittest.TestCase):
         self.enable()
         manifest = self.manifest()
         self.assertTrue(manifest['enabled'])
-        self.assertEqual(len(manifest['files']), 12)
+        self.assertEqual(len(manifest['files']), 18)
         self.assertNotIn(b'\x00', (self.project / 'AGENTS.md').read_bytes())
         for entry in manifest['files']:
             self.assertEqual(entry['hash'], hashlib.sha256(
                 (self.project / entry['path']).read_bytes()).hexdigest())
-        self.assertEqual(len(list((self.project / '.codex/agents').glob('*.toml'))), 4)
-        self.assertEqual(len(list((self.project / '.claude/agents').glob('*.md'))), 4)
+        self.assertEqual(len(list((self.project / '.codex/agents').glob('*.toml'))), 7)
+        self.assertEqual(len(list((self.project / '.claude/agents').glob('*.md'))), 7)
         self.run_manager('doctor')
 
     def test_existing_agents_requires_review_preserves_exact_prefix(self):
@@ -192,7 +195,7 @@ class ManagerTests(unittest.TestCase):
         self.enable()
         template = self.distribution / 'ai-infra/templates/codex/agents/qa-auditor.toml'
         template.write_text(template.read_text() + '\n# New universal revision\n')
-        (self.distribution / 'ai-infra/version.txt').write_text('1.1.0\n')
+        (self.distribution / 'ai-infra/version.txt').write_text('1.1.1\n')
         self.run_manager('doctor', expected=1)
         before = snapshot(self.project)
         output = self.run_manager('update')
@@ -200,7 +203,7 @@ class ManagerTests(unittest.TestCase):
         self.assertEqual(snapshot(self.project), before)
         self.run_manager('update', '-Apply')
         self.assertEqual((self.project / '.codex/agents/qa-auditor.toml').read_bytes(), template.read_bytes())
-        self.assertEqual(self.manifest()['version'], '1.1.0')
+        self.assertEqual(self.manifest()['version'], '1.1.1')
         self.run_manager('disable', '-Apply')
         self.run_manager('update', '-Apply')
         self.assertFalse(self.manifest()['enabled'], 'update must not re-enable disabled infrastructure')
@@ -293,6 +296,112 @@ class ManagerTests(unittest.TestCase):
         self.enable('-Components', 'tech-lead-codex')
         self.assertEqual(agent.read_bytes(), content)
         self.assertNotIn('qa-auditor', self.manifest()['components'])
+
+    def select_components(self, components, *args, expected=0):
+        self.env.update(AI_INFRA_TEST_SCRIPT=str(self.script),
+                        AI_INFRA_TEST_PROJECT=str(self.project),
+                        AI_INFRA_TEST_REGISTRY=str(self.registry))
+        # Only fixed catalog names and switches supplied by the test code.
+        self.assertTrue(set(components) <= set(ALL_COMPONENTS))
+        self.assertTrue(set(args) <= {'-Apply', '-WhatIf'})
+        selection = ','.join("'" + name + "'" for name in components)
+        command = ("& $env:AI_INFRA_TEST_SCRIPT enable -ProjectPath $env:AI_INFRA_TEST_PROJECT "
+                   "-RegistryPath $env:AI_INFRA_TEST_REGISTRY -Components @(" + selection + ") "
+                   + ' '.join(args))
+        result = subprocess.run([POWERSHELL, '-NoProfile', '-Command', command],
+                                env=self.env, capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+        return result.stdout
+
+    def test_each_implementer_individually_selectable_and_logically_disabled(self):
+        for role in IMPLEMENTERS:
+            with self.subTest(role=role):
+                self.project = self.base / role
+                self.project.mkdir()
+                self.select_components(['tech-lead-codex', 'tech-lead-claude', role], '-Apply')
+                manifest = self.manifest()
+                self.assertEqual(set(manifest['components']), {'tech-lead-codex', 'tech-lead-claude', role})
+                self.assertEqual(len(manifest['files']), 6)
+                for tool, suffix in [('codex', 'toml'), ('claude', 'md')]:
+                    self.assertEqual([p.name for p in (self.project / f'.{tool}/agents').iterdir()],
+                                     [f'{role}.{suffix}'])
+                self.run_manager('doctor')
+                before = snapshot(self.project)
+                self.run_manager('disable', '-Apply')
+                self.assertFalse(self.manifest()['enabled'])
+                for name, content in before.items():
+                    if name != '.ai-infra/project.json':
+                        self.assertEqual(snapshot(self.project)[name], content)
+
+    def test_new_agent_name_conflicts_and_drift_never_overwritten(self):
+        for role in IMPLEMENTERS:
+            with self.subTest(role=role):
+                self.project = self.base / role
+                self.project.mkdir()
+                target = self.project / f'.codex/agents/{role}.toml'
+                target.parent.mkdir(parents=True)
+                target.write_bytes(b'user-owned new agent name')
+                before, profile = snapshot(self.project), snapshot(self.profile)
+                self.run_manager('enable', '-Apply', expected=2)
+                self.assertEqual(snapshot(self.project), before)
+                self.assertEqual(snapshot(self.profile), profile)
+                target.unlink()  # Remove only the conflict created by this fixture.
+                self.enable()
+                target.write_bytes(b'customized installed implementer')
+                before, profile = snapshot(self.project), snapshot(self.profile)
+                self.run_manager('update', '-Apply', expected=2)
+                self.assertEqual(snapshot(self.project), before)
+                self.assertEqual(snapshot(self.profile), profile)
+
+    def test_legacy_selection_upgrade_and_explicit_new_agent_opt_in(self):
+        legacy = [name for name in ALL_COMPONENTS if name not in IMPLEMENTERS]
+        self.select_components(legacy, '-Apply')
+        # Model a valid old installation with exact old-template hashes.
+        old_template = self.distribution / 'ai-infra/templates/codex/agents/codebase-explorer.toml'
+        installed = self.project / '.codex/agents/codebase-explorer.toml'
+        installed.write_bytes(installed.read_bytes() + b'\n# synthetic legacy revision\n')
+        path = self.project / '.ai-infra/project.json'
+        manifest = self.manifest()
+        manifest['version'] = '1.0.0'
+        for entry in manifest['files']:
+            entry['hash'] = hashlib.sha256((self.project / entry['path']).read_bytes()).hexdigest()
+        path.write_text(json.dumps(manifest))
+        registry = json.loads(self.registry.read_text())
+        registry['projects'][0] = dict(path=str(self.project), **{k:v for k,v in manifest.items() if k != 'schemaVersion'})
+        self.registry.write_text(json.dumps(registry))
+        root_documents = {name: (self.project / name).read_bytes() for name in ('AGENTS.md', 'CLAUDE.md')}
+        before, profile = snapshot(self.project, include_recovery=True), snapshot(self.profile, include_recovery=True)
+        self.run_manager('update', '-Apply', '-WhatIf')
+        self.assertEqual(snapshot(self.project, include_recovery=True), before)
+        self.assertEqual(snapshot(self.profile, include_recovery=True), profile)
+        self.run_manager('update', '-Apply')
+        self.assertEqual(self.manifest()['version'], '1.1.0')
+        self.assertEqual(set(self.manifest()['components']), set(legacy))
+        self.assertEqual(len(self.manifest()['files']), 12)
+        self.assertEqual(installed.read_bytes(), old_template.read_bytes())
+        before, profile = snapshot(self.project, include_recovery=True), snapshot(self.profile, include_recovery=True)
+        self.select_components(ALL_COMPONENTS, '-Apply', '-WhatIf')
+        self.assertEqual(snapshot(self.project, include_recovery=True), before)
+        self.assertEqual(snapshot(self.profile, include_recovery=True), profile)
+        self.select_components(ALL_COMPONENTS, '-Apply')
+        self.assertEqual(len(self.manifest()['files']), 18)
+        for name, content in root_documents.items():
+            self.assertEqual((self.project / name).read_bytes(), content)
+        for entry in self.manifest()['files']:
+            self.assertEqual(entry['hash'], hashlib.sha256((self.project / entry['path']).read_bytes()).hexdigest())
+        self.run_manager('doctor')
+
+    def test_new_agent_manifest_requirements_cannot_be_hidden(self):
+        self.enable()
+        path = self.project / '.ai-infra/project.json'
+        original = self.manifest()
+        for role in IMPLEMENTERS:
+            manifest = dict(original, files=[e for e in original['files']
+                                            if e['path'] != f'.codex/agents/{role}.toml'])
+            path.write_text(json.dumps(manifest))
+            before = snapshot(self.project, include_recovery=True)
+            self.run_manager('update', '-Apply', expected=2)
+            self.assertEqual(snapshot(self.project, include_recovery=True), before)
 
     def test_tampered_manifest_cannot_read_unmanaged_paths(self):
         self.enable()
@@ -759,7 +868,7 @@ class ManagerTests(unittest.TestCase):
 
     def test_abrupt_termination_and_recovery_at_multiple_steps(self):
         # Actual TerminateProcess via Popen.kill; recovery is a NEW PowerShell.
-        for step in (0, 5, 12, 13):
+        for step in (0, 5, 12, 13, 18, 19):
             with self.subTest(step=step):
                 self.project = self.base / f'crash project {step}'
                 self.project.mkdir()
@@ -1004,6 +1113,117 @@ class TemplateTests(unittest.TestCase):
             if path.parent.name == 'agents' and path.suffix == '.md':
                 self.assertIn('tools: Read, Grep, Glob', content)
                 self.assertIn('project.json', content)
+
+
+    def agent_pair(self, role):
+        import tomllib
+        codex = tomllib.loads((ROOT / f'ai-infra/templates/codex/agents/{role}.toml').read_text(encoding='utf-8'))
+        text = (ROOT / f'ai-infra/templates/claude/agents/{role}.md').read_text(encoding='utf-8')
+        # Validate our intentionally limited YAML subset: scalar keys, JSON-quoted
+        # descriptions and a comma-separated tools scalar. Reject duplicates,
+        # malformed delimiters, unexpected fields and YAML executable tags.
+        self.assertTrue(text.startswith('---\n'))
+        header, body = text[4:].split('\n---\n', 1)
+        front = {}
+        for line in header.splitlines():
+            key, value = line.split(':', 1)
+            self.assertNotIn(key, front)
+            self.assertRegex(key, r'^[a-zA-Z]+$')
+            value = value.strip()
+            front[key] = json.loads(value) if value.startswith('"') else value
+        self.assertEqual(set(front), {'name', 'description', 'tools', 'model'})
+        self.assertEqual(front['name'], role)
+        self.assertEqual(codex['name'], role)
+        self.assertTrue(front['description'])
+        self.assertTrue(codex['description'])
+        self.assertEqual(front['model'], 'inherit')
+        self.assertNotIn('model', codex)
+        self.assertNotIn('model_reasoning_effort', codex)
+        self.assertEqual(set(codex), {'name', 'description', 'developer_instructions', 'features'})
+        for prohibited in ('sandbox_mode', 'approval_policy', 'permissionMode', 'bypassPermissions', 'dontAsk'):
+            self.assertNotIn(prohibited, front)
+            self.assertNotIn(prohibited, codex)
+        if role in IMPLEMENTERS:
+            self.assertEqual(codex['developer_instructions'].strip(), body.strip())
+        return codex, front, body
+
+    def test_seven_agent_schemas_and_role_tool_allowlists(self):
+        for role in (*REVIEWERS, *IMPLEMENTERS):
+            with self.subTest(role=role):
+                codex, front, body = self.agent_pair(role)
+                tools = [value.strip() for value in front['tools'].split(',')]
+                expected = ['Read', 'Grep', 'Glob']
+                if role in IMPLEMENTERS:
+                    expected += ['Edit', 'Write', 'Bash']
+                self.assertEqual(tools, expected)
+                self.assertNotIn('Agent', tools)
+                self.assertTrue(codex['features']['shell_tool'])
+                self.assertNotRegex(body, r'(?m)^permissionMode:')
+                self.assertNotIn('bypassPermissions', body)
+                self.assertNotIn('dontAsk', body)
+
+    def test_reviewers_preserve_specialisms_and_analysis_only_handoff(self):
+        expected = {
+            'codebase-explorer': ('execution path', 'architecture', 'dependencies', 'symbols'),
+            'security-reviewer': ('authorization', 'trust boundaries', 'sensitive data', 'logging'),
+            'qa-auditor': ('existing tests', 'regression', 'synthetic', 'commands'),
+            'ui-ux-designer': ('hierarchy', 'interaction states', 'accessibility', 'responsiveness', 'design system'),
+        }
+        for role in REVIEWERS:
+            codex, front, body = self.agent_pair(role)
+            for content in (codex['developer_instructions'], body):
+                for phrase in (*expected[role], 'Never write', 'Never implement', 'modify files',
+                               'push or subdelegate', 'Handoff to the Tech Lead', 'recommendations',
+                               'project.json', 'missing, invalid, disabled'):
+                    self.assertIn(phrase, content)
+                self.assertNotIn('read-only/never gate', content)
+            self.assertEqual(codex['features'], dict(shell_tool=True, apps=False,
+                             plugins=False, memories=False, request_permissions_tool=False))
+            self.assertIn('behavioral, not isolation', codex['developer_instructions'])
+
+    def test_implementer_responsibilities_approval_and_handoff_contract(self):
+        expected = {
+            'application-implementer': ('backend', 'APIs', 'Server Actions', 'persistence', 'service refactoring', 'Do not change frontend'),
+            'frontend-implementer': ('interfaces', 'components', 'accessibility', 'design system', 'visual identity', 'Do not change business rules'),
+            'test-engineer': ('unit', 'integration', 'E2E', 'synthetic data', 'Never modify production functionality', 'destructive tests'),
+        }
+        for role in IMPLEMENTERS:
+            codex, front, body = self.agent_pair(role)
+            for phrase in (*expected[role], 'explicitly approved tasks in Phase B',
+                           "user's explicit approval", 'exclusive file ownership',
+                           'without writing', 'Never subdelegate', 'Do not commit, push, deploy',
+                           'Handoff to the Tech Lead', 'exit codes', 'acceptance criteria',
+                           'permissions and sandbox', 'project.json'):
+                self.assertIn(phrase, body)
+
+    def test_tech_leads_define_two_phases_approval_and_exclusive_ownership(self):
+        shared = (ROOT / 'ai-infra/templates/instructions/AGENTS.md').read_text(encoding='utf-8')
+        claude = (ROOT / 'ai-infra/templates/instructions/CLAUDE.md').read_text(encoding='utf-8')
+        shared = ' '.join(shared.split())
+        claude = ' '.join(claude.split())
+        for phrase in ('Phase A', 'Phase B', 'Do not modify files in Phase A',
+                       'only after explicit user approval', 'Silence, elapsed time',
+                       'small change', 'objective, scope', 'affected files, solution, complexity',
+                       'dependencies, risks, tests and acceptance', 'one owner per file',
+                       'Parallelize only', 'independent reviewers', 'approved regressions',
+                       'inherit', 'behavioral', 'Production, publication', 'stronger model'):
+            self.assertIn(phrase, shared)
+        self.assertLess(shared.index('## Phase A'), shared.index('## Explicit human approval'))
+        self.assertLess(shared.index('## Explicit human approval'), shared.index('## Phase B'))
+        for phrase in ('Phase A', 'Phase B', 'explicit user approval', 'exclusive file ownership',
+                       'independent reviewers', 'No specialist receives Agent', 'model: inherit'):
+            self.assertIn(phrase, claude)
+        self.assertNotIn('sole writer', claude)
+        self.assertNotIn('approval_policy=never', shared)
+
+    def test_manager_catalog_contains_all_ten_components(self):
+        script = (ROOT / 'scripts/ai/ai-infra.ps1').read_text(encoding='utf-8')
+        for name in ALL_COMPONENTS:
+            self.assertIn("'" + name + "'", script)
+        self.assertEqual((ROOT / 'ai-infra/version.txt').read_text().strip(), '1.1.0')
+        for tool, suffix in [('codex', 'toml'), ('claude', 'md')]:
+            self.assertEqual({p.stem for p in (ROOT / f'ai-infra/templates/{tool}/agents').glob(f'*.{suffix}')},
+                             set(REVIEWERS + IMPLEMENTERS))
 
 
 if __name__ == '__main__':
