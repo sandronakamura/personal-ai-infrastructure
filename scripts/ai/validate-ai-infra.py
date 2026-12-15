@@ -21,7 +21,10 @@ ROOT = Path(__file__).resolve().parents[2]
 POWERSHELL = shutil.which('powershell')
 REVIEWERS = ('codebase-explorer', 'security-reviewer', 'qa-auditor', 'ui-ux-designer')
 IMPLEMENTERS = ('application-implementer', 'frontend-implementer', 'test-engineer')
-ALL_COMPONENTS = ('tech-lead-codex', 'tech-lead-claude', *REVIEWERS, *IMPLEMENTERS, 'shared-instructions')
+LEGACY_COMPONENTS = ('tech-lead-codex', 'tech-lead-claude', *REVIEWERS, *IMPLEMENTERS, 'shared-instructions')
+ALL_COMPONENTS = (*LEGACY_COMPONENTS, 'universal-skills')
+SKILLS = ('integration-reliability', 'data-persistence-integrity',
+          'requirements-workflow-analysis', 'testing-strategy', 'operations-release-safety')
 
 
 def snapshot(root, *, include_recovery=False):
@@ -95,8 +98,7 @@ class ManagerTests(unittest.TestCase):
 
     def run_manager(self, operation=None, *args, project=True, expected=0,
                     explicit_registry=True):
-        command = [POWERSHELL, '-NoProfile', '-ExecutionPolicy', 'Bypass',
-                   '-File', str(self.script)]
+        command = [POWERSHELL, '-NoProfile', '-File', str(self.script)]
         if operation:
             command.append(operation)
         if project:
@@ -121,7 +123,7 @@ class ManagerTests(unittest.TestCase):
         self.enable()
         manifest = self.manifest()
         self.assertTrue(manifest['enabled'])
-        self.assertEqual(len(manifest['files']), 18)
+        self.assertEqual(len(manifest['files']), 28)
         self.assertNotIn(b'\x00', (self.project / 'AGENTS.md').read_bytes())
         for entry in manifest['files']:
             self.assertEqual(entry['hash'], hashlib.sha256(
@@ -228,7 +230,7 @@ class ManagerTests(unittest.TestCase):
 
     def test_invalid_paths_and_self_workspace_rejected(self):
         for invalid in ('relative', 'U:\\forbidden', '\\\\server\\share',
-                        'C:\\', 'C:\\missing-ai-infra-synthetic-project',
+                        'C:\\', str(self.base / 'missing-project'),
                         str(self.base / 'x' / '..' / 'project one'),
                         str(self.base / 'project one') + ':stream',
                         str(self.base / 'NUL'), str(self.distribution)):
@@ -354,7 +356,7 @@ class ManagerTests(unittest.TestCase):
                 self.assertEqual(snapshot(self.profile), profile)
 
     def test_legacy_selection_upgrade_and_explicit_new_agent_opt_in(self):
-        legacy = [name for name in ALL_COMPONENTS if name not in IMPLEMENTERS]
+        legacy = [name for name in LEGACY_COMPONENTS if name not in IMPLEMENTERS]
         self.select_components(legacy, '-Apply')
         # Model a valid old installation with exact old-template hashes.
         old_template = self.distribution / 'ai-infra/templates/codex/agents/codebase-explorer.toml'
@@ -375,7 +377,7 @@ class ManagerTests(unittest.TestCase):
         self.assertEqual(snapshot(self.project, include_recovery=True), before)
         self.assertEqual(snapshot(self.profile, include_recovery=True), profile)
         self.run_manager('update', '-Apply')
-        self.assertEqual(self.manifest()['version'], '1.1.0')
+        self.assertEqual(self.manifest()['version'], '1.2.0')
         self.assertEqual(set(self.manifest()['components']), set(legacy))
         self.assertEqual(len(self.manifest()['files']), 12)
         self.assertEqual(installed.read_bytes(), old_template.read_bytes())
@@ -384,7 +386,7 @@ class ManagerTests(unittest.TestCase):
         self.assertEqual(snapshot(self.project, include_recovery=True), before)
         self.assertEqual(snapshot(self.profile, include_recovery=True), profile)
         self.select_components(ALL_COMPONENTS, '-Apply')
-        self.assertEqual(len(self.manifest()['files']), 18)
+        self.assertEqual(len(self.manifest()['files']), 28)
         for name, content in root_documents.items():
             self.assertEqual((self.project / name).read_bytes(), content)
         for entry in self.manifest()['files']:
@@ -402,6 +404,142 @@ class ManagerTests(unittest.TestCase):
             before = snapshot(self.project, include_recovery=True)
             self.run_manager('update', '-Apply', expected=2)
             self.assertEqual(snapshot(self.project, include_recovery=True), before)
+
+    def test_110_upgrade_preserves_selection_roots_and_opt_in_is_idempotent(self):
+        # Synthetic schema-1 installation, with ten 1.1.0 components and owned
+        # historical bytes; this is not a claim of extension/runtime migration.
+        self.select_components(LEGACY_COMPONENTS, '-Apply')
+        manifest = self.manifest()
+        manifest['version'] = '1.1.0'
+        for entry in manifest['files']:
+            if entry['path'].startswith(('.codex/', '.claude/', '.ai-infra/instructions/')):
+                target = self.project / entry['path']
+                target.write_bytes(target.read_bytes() + b'\n# synthetic 1.1.0 revision\n')
+                entry['hash'] = hashlib.sha256(target.read_bytes()).hexdigest()
+        (self.project / '.ai-infra/project.json').write_text(json.dumps(manifest))
+        registry = json.loads(self.registry.read_text())
+        registry['projects'][0] = dict(path=str(self.project),
+            **{key: value for key, value in manifest.items() if key != 'schemaVersion'})
+        self.registry.write_text(json.dumps(registry))
+        roots = {name: (self.project / name).read_bytes() for name in ('AGENTS.md', 'CLAUDE.md')}
+        self.run_manager('disable', '-Apply')
+        before = snapshot(self.project, include_recovery=True), snapshot(self.profile, include_recovery=True)
+        self.run_manager('update', '-Apply', '-WhatIf')
+        self.assertEqual(before, (snapshot(self.project, include_recovery=True),
+                                  snapshot(self.profile, include_recovery=True)))
+        self.run_manager('update', '-Apply')
+        self.assertEqual(self.manifest()['version'], '1.2.0')
+        self.assertEqual(set(self.manifest()['components']), set(LEGACY_COMPONENTS))
+        self.assertFalse(self.manifest()['enabled'])
+        self.assertFalse((self.project / '.agents/skills').exists())
+        self.assertFalse((self.project / '.claude/skills').exists())
+        self.assertEqual(len(self.manifest()['files']), 18)
+        self.select_components(ALL_COMPONENTS, '-Apply')
+        self.assertTrue(self.manifest()['enabled'])
+        self.assertEqual(len(self.manifest()['files']), 28)
+        for name, content in roots.items():
+            self.assertEqual((self.project / name).read_bytes(), content)
+        before = snapshot(self.project, include_recovery=True), snapshot(self.profile, include_recovery=True)
+        metadata = {p: (p.stat().st_mtime_ns, p.stat().st_file_attributes)
+                    for root in (self.project, self.profile) for p in root.rglob('*')}
+        for operation in ('enable', 'update'):
+            self.run_manager(operation, '-Apply')
+        self.assertEqual(before, (snapshot(self.project, include_recovery=True),
+                                  snapshot(self.profile, include_recovery=True)))
+        self.assertEqual(metadata, {p: (p.stat().st_mtime_ns, p.stat().st_file_attributes) for p in metadata})
+        self.run_manager('doctor')
+
+    def test_skills_tool_selection_deselection_and_hash_ownership(self):
+        self.assertFalse((self.project / '.git').exists(), 'fixture is deliberately non-Git')
+        for lead, native in (('tech-lead-codex', '.agents'), ('tech-lead-claude', '.claude')):
+            with self.subTest(tool=lead):
+                self.project = self.base / lead
+                self.project.mkdir()
+                self.select_components([lead, 'universal-skills'], '-Apply')
+                self.assertEqual(len(self.manifest()['files']), 9)
+                managed = {entry['path']: entry['hash'] for entry in self.manifest()['files']}
+                for name in SKILLS:
+                    relative = f'{native}/skills/{name}/SKILL.md'
+                    content = (self.project / relative).read_bytes()
+                    self.assertEqual(content, (self.distribution / f'ai-infra/templates/skills/{name}/SKILL.md').read_bytes())
+                    self.assertEqual(managed[relative], hashlib.sha256(content).hexdigest())
+                other = '.claude' if native == '.agents' else '.agents'
+                self.assertFalse((self.project / other / 'skills').exists())
+                before = {name: value for name, value in snapshot(self.project).items() if '/skills/' in name}
+                self.select_components([lead], '-Apply')
+                self.assertEqual(before, {name: value for name, value in snapshot(self.project).items() if '/skills/' in name})
+                self.assertNotIn('universal-skills', self.manifest()['components'])
+                self.run_manager('doctor')
+
+    def test_unmanaged_skill_conflicts_block_even_identical_content(self):
+        for native in ('.agents', '.claude'):
+            for identical in (False, True):
+                with self.subTest(native=native, identical=identical):
+                    self.project = self.base / (native[1:] + str(identical))
+                    self.project.mkdir()
+                    target = self.project / f'{native}/skills/{SKILLS[0]}/SKILL.md'
+                    target.parent.mkdir(parents=True)
+                    content = ((self.distribution / f'ai-infra/templates/skills/{SKILLS[0]}/SKILL.md').read_bytes()
+                               if identical else b'user-owned skill')
+                    target.write_bytes(content)
+                    before = snapshot(self.project, include_recovery=True), snapshot(self.profile, include_recovery=True)
+                    self.run_manager('enable', '-Apply', expected=2)
+                    self.assertEqual(before, (snapshot(self.project, include_recovery=True),
+                                              snapshot(self.profile, include_recovery=True)))
+                    self.assertFalse(self.registry.exists())
+
+    def test_skill_customization_blocks_update_and_disable_preserves_it(self):
+        self.enable()
+        target = self.project / f'.agents/skills/{SKILLS[0]}/SKILL.md'
+        target.write_bytes(target.read_bytes() + b'\nUser-owned customization\n')
+        before = snapshot(self.project, include_recovery=True), snapshot(self.profile, include_recovery=True)
+        self.assertIn('User-owned customization', self.run_manager('update', '-Apply', expected=2))
+        self.assertEqual(before, (snapshot(self.project, include_recovery=True),
+                                  snapshot(self.profile, include_recovery=True)))
+        self.run_manager('doctor', expected=1)
+        content, metadata = target.read_bytes(), target.stat()
+        self.run_manager('disable', '-Apply')
+        self.assertFalse(self.manifest()['enabled'])
+        self.assertEqual(target.read_bytes(), content)
+        self.assertEqual((target.stat().st_mtime_ns, target.stat().st_file_attributes),
+                         (metadata.st_mtime_ns, metadata.st_file_attributes))
+
+    def test_skill_update_rollback_and_recovery_after_crash(self):
+        self.enable()
+        template = self.distribution / f'ai-infra/templates/skills/{SKILLS[0]}/SKILL.md'
+        template.write_bytes(template.read_bytes() + b'\nSynthetic skill update\n')
+        before, profile = snapshot(self.project), snapshot(self.profile)
+        self.registry.chmod(stat.S_IREAD)
+        try:
+            self.run_manager('update', '-Apply', expected=2)
+        finally:
+            self.registry.chmod(stat.S_IREAD | stat.S_IWRITE)
+        self.assertEqual(snapshot(self.project), before)
+        self.assertEqual(snapshot(self.profile), profile)
+        process, _ = self.pause_fixture('            Write-Atomic $item.Path $item.After', 'update', '$i -eq 1')
+        self.kill_fixture(process)
+        self.assert_recovery_roundtrip(before, profile)
+        self.run_manager('update', '-Apply')
+        for native in ('.agents', '.claude'):
+            self.assertEqual((self.project / f'{native}/skills/{SKILLS[0]}/SKILL.md').read_bytes(), template.read_bytes())
+        self.run_manager('doctor')
+
+    def test_skill_metadata_cannot_hide_paths_or_expand_fixed_allowlist(self):
+        self.enable()
+        path = self.project / '.ai-infra/project.json'
+        original = self.manifest()
+        skill_path = f'.agents/skills/{SKILLS[0]}/SKILL.md'
+        for replacement in (None, '.agents/skills/unmanaged/SKILL.md', '.agents/skills/../secret/SKILL.md'):
+            manifest = json.loads(json.dumps(original))
+            if replacement is None:
+                manifest['files'] = [entry for entry in manifest['files'] if entry['path'] != skill_path]
+            else:
+                next(entry for entry in manifest['files'] if entry['path'] == skill_path)['path'] = replacement
+            path.write_text(json.dumps(manifest))
+            before = snapshot(self.project, include_recovery=True), snapshot(self.profile, include_recovery=True)
+            self.run_manager('update', '-Apply', expected=2)
+            self.assertEqual(before, (snapshot(self.project, include_recovery=True),
+                                      snapshot(self.profile, include_recovery=True)))
 
     def test_tampered_manifest_cannot_read_unmanaged_paths(self):
         self.enable()
@@ -503,14 +641,15 @@ class ManagerTests(unittest.TestCase):
         return self.project / '.codex/agents/qa-auditor.toml'
 
     def pause_fixture(self, marker, operation='enable', condition='$true', extra=(),
-                      *, native=False, after=False):
+                      *, native=False, after=False, ready_timeout=60):
         """Instrument ONLY a disposable script copy; no production test bypass."""
         signal = self.base / 'paused.signal'
         resume = self.base / 'resume.signal'
         signal.unlink(missing_ok=True)
         resume.unlink(missing_ok=True)
         self.env.update(AI_FIXTURE_SIGNAL=str(signal), AI_FIXTURE_RESUME=str(resume))
-        original = self.script.read_text(encoding='utf-8')
+        original_bytes = self.script.read_bytes()
+        original = original_bytes.decode('utf-8')
         self.assertIn(marker, original)
         gate = (f"if ({condition}) {{ [IO.File]::WriteAllText($env:AI_FIXTURE_SIGNAL,'ready'); "
                 "while (-not [IO.File]::Exists($env:AI_FIXTURE_RESUME)) { Start-Sleep -Milliseconds 25 } }\n")
@@ -519,17 +658,36 @@ class ManagerTests(unittest.TestCase):
                     'while (!File.Exists(Environment.GetEnvironmentVariable("AI_FIXTURE_RESUME"))) '
                     '{ System.Threading.Thread.Sleep(25); } }\n')
         replacement = marker + '\n' + gate if after else gate + marker
-        self.script.write_text(original.replace(marker, replacement, 1), encoding='utf-8')
-        process = subprocess.Popen([POWERSHELL, '-NoProfile', '-File', str(self.script),
-            operation, '-ProjectPath', str(self.project), '-RegistryPath', str(self.registry),
-            '-Apply', *extra], env=self.env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        self.addCleanup(lambda: process.poll() is None and process.kill())
-        deadline = time.monotonic() + 30
-        while not signal.exists() and process.poll() is None and time.monotonic() < deadline:
-            time.sleep(.025)
-        self.assertTrue(signal.exists(), f'Fixture failed to pause: {process.poll()}')
-        # New invocations use the genuine implementation, not the pause hook.
-        self.script.write_text(original, encoding='utf-8')
+        self.script.write_bytes(original.replace(marker, replacement, 1).encode('utf-8'))
+        # A full installation now publishes 30 entries. Allow a bounded 60s
+        # readiness budget for native compilation and all preceding flushes.
+        # Timeout remains failure; never leave that child/hook to poison the
+        # next subtest or silently retry an interrupted operation.
+        log = self.base / f'pause-{time.monotonic_ns()}.log'
+        process = None
+        def stop_child():
+            if process is not None:
+                if process.poll() is None:
+                    process.kill()
+                process.wait(timeout=30)
+        try:
+            with log.open('wb') as output:
+                process = subprocess.Popen([POWERSHELL, '-NoProfile', '-File', str(self.script),
+                    operation, '-ProjectPath', str(self.project), '-RegistryPath', str(self.registry),
+                    '-Apply', *extra], env=self.env, stdout=output, stderr=subprocess.STDOUT)
+            self.addCleanup(stop_child)
+            deadline = time.monotonic() + ready_timeout
+            while not signal.exists() and process.poll() is None and time.monotonic() < deadline:
+                time.sleep(.025)
+            if not signal.exists():
+                observed = process.poll()
+                stop_child()
+                diagnostic = log.read_text(encoding='utf-8', errors='replace')[-6000:]
+                self.fail(f'Fixture failed to pause: {observed}; readiness budget {ready_timeout}s\n{diagnostic}')
+        finally:
+            # New invocations always use the genuine implementation, including
+            # when startup/readiness fails before returning a process handle.
+            self.script.write_bytes(original_bytes)
         return process, resume
 
     def assert_journal_integrity(self):
@@ -868,7 +1026,7 @@ class ManagerTests(unittest.TestCase):
 
     def test_abrupt_termination_and_recovery_at_multiple_steps(self):
         # Actual TerminateProcess via Popen.kill; recovery is a NEW PowerShell.
-        for step in (0, 5, 12, 13, 18, 19):
+        for step in (0, 5, 12, 13, 18, 19, 28, 29):
             with self.subTest(step=step):
                 self.project = self.base / f'crash project {step}'
                 self.project.mkdir()
@@ -1096,7 +1254,6 @@ class ManagerTests(unittest.TestCase):
         self.assertIn('SAME SESSION VERIFIED', result.stdout)
         self.assertTrue(self.manifest()['enabled'])
 
-
 class TemplateTests(unittest.TestCase):
     def test_universal_templates_and_guards(self):
         import tomllib
@@ -1177,6 +1334,11 @@ class TemplateTests(unittest.TestCase):
                                'project.json', 'missing, invalid, disabled'):
                     self.assertIn(phrase, content)
                 self.assertNotIn('read-only/never gate', content)
+                normalized = ' '.join(content.lower().split())
+                self.assertNotIn('mandatory references in full', normalized)
+                for field in ('only references needed', 'conclusion', 'evidence',
+                              'impact', 'material limitations', 'verified findings'):
+                    self.assertIn(field, normalized)
             self.assertEqual(codex['features'], dict(shell_tool=True, apps=False,
                              plugins=False, memories=False, request_permissions_tool=False))
             self.assertIn('behavioral, not isolation', codex['developer_instructions'])
@@ -1201,7 +1363,7 @@ class TemplateTests(unittest.TestCase):
         claude = (ROOT / 'ai-infra/templates/instructions/CLAUDE.md').read_text(encoding='utf-8')
         shared = ' '.join(shared.split())
         claude = ' '.join(claude.split())
-        for phrase in ('Phase A', 'Phase B', 'Do not modify files in Phase A',
+        for phrase in ('Phase A', 'Phase B', 'Do not modify files or fixtures',
                        'only after explicit user approval', 'Silence, elapsed time',
                        'small change', 'objective, scope', 'affected files, solution, complexity',
                        'dependencies, risks, tests and acceptance', 'one owner per file',
@@ -1220,10 +1382,148 @@ class TemplateTests(unittest.TestCase):
         script = (ROOT / 'scripts/ai/ai-infra.ps1').read_text(encoding='utf-8')
         for name in ALL_COMPONENTS:
             self.assertIn("'" + name + "'", script)
-        self.assertEqual((ROOT / 'ai-infra/version.txt').read_text().strip(), '1.1.0')
+        self.assertEqual((ROOT / 'ai-infra/version.txt').read_text().strip(), '1.2.0')
         for tool, suffix in [('codex', 'toml'), ('claude', 'md')]:
             self.assertEqual({p.stem for p in (ROOT / f'ai-infra/templates/{tool}/agents').glob(f'*.{suffix}')},
                              set(REVIEWERS + IMPLEMENTERS))
+
+    def test_transparency_requires_evidence_through_both_phases(self):
+        text = (ROOT / 'ai-infra/templates/instructions/AGENTS.md').read_text(encoding='utf-8')
+        for state in ('Selecionado', 'Iniciado', 'Em execução', 'Concluído',
+                      'Parcialmente concluído', 'Bloqueado', 'Não utilizado'):
+            self.assertIn(state, text)
+        for identifier in ('[Tech Lead — Codex]', '[Tech Lead — Claude Code]'):
+            self.assertIn(identifier, text)
+        for column in ('Especialista', 'Responsabilidade', 'Status real', 'Contribuição'):
+            self.assertIn(column, text)
+        self.assertRegex(text.lower(), r'first (?:response|reply)|primeira resposta')
+        self.assertRegex(' '.join(text.lower().split()), r'before.*approval|antes.*aprova')
+        self.assertIn('apply the same visible lifecycle after approval throughout implementation, tests and independent review',
+                      ' '.join(text.lower().split()))
+
+    def test_universal_skill_templates_are_selective_guarded_and_overlay_free(self):
+        directory = ROOT / 'ai-infra/templates/skills'
+        self.assertEqual({path.name for path in directory.iterdir()}, set(SKILLS))
+        for name in SKILLS:
+            with self.subTest(skill=name):
+                text = (directory / name / 'SKILL.md').read_text(encoding='utf-8')
+                self.assertTrue(text.startswith('---\n'))
+                self.assertIn('name: ' + name, text)
+                self.assertRegex(text, r'(?m)^description: .+')
+                self.assertIn('.ai-infra/project.json', text)
+                self.assertIn('universal-skills', text)
+                self.assertIn('tech-lead-codex', text)
+                self.assertIn('tech-lead-claude', text)
+                self.assertNotIn('OMNI', text)
+                self.assertNotIn('skill-context', text)
+                self.assertNotIn('docs/ai/', text)
+                self.assertGreater(len(text.splitlines()), 12)
+
+    def test_daily_preflight_covers_nongit_network_and_preservation(self):
+        text = ' '.join((ROOT / 'ai-infra/templates/instructions/AGENTS.md').read_text(encoding='utf-8').split())
+        lower = text.lower()
+        for phrase in ('preflight', 'git', 'unc', 'mapped', 'identity', 'detached', 'protected', 'existing'):
+            self.assertIn(phrase, lower)
+        self.assertRegex(lower, r'without git|non-git|no git')
+        self.assertRegex(lower, r'no.*git init|never.*git init|do not.*git init|do not.*initialize git')
+        self.assertNotIn('workspace-preflight.ps1', lower)
+        self.assertRegex(lower, r'no.*mandatory.*python|python.*optional|does not require.*python|no.*python.*required')
+        self.assertRegex(lower, r'administrative.*manager|manager.*administrative')
+
+    def test_cost_aware_orchestration_preserves_gates_and_bounded_delegation(self):
+        shared = ' '.join((ROOT / 'ai-infra/templates/instructions/AGENTS.md')
+                          .read_text(encoding='utf-8').split())
+        # Contract regression: cover every requested rule without executing a model.
+        rules = (
+            r'Resolve simple tasks directly without subagents',
+            r'Work alone by default',
+            r'One simultaneous specialist is the default',
+            r'without a fixed exception cap',
+            r'Never summon an agent merely to write a report or confirm work the Tech Lead can verify',
+            r'Reuse completed investigation and evidence',
+            r'Repeat a read, query or test only when inputs changed',
+            r'Keep handoffs short: conclusion, evidence, impact, recommendation',
+            r'Load only pertinent Skills',
+            r'Never start implementers before approval of concrete scope',
+            r'Apply Test Impact Analysis before choosing tests',
+            r'Documentation-only changes need no product regression',
+            r'Template changes use `TemplateTests` plus directly affected tests',
+            r'Run the complete suite only when impact and risk justify it',
+            r'The implementer cannot review its own work as independent',
+            r'Use at most four user-visible milestones',
+            r'Never automatically increase model capability or reasoning effort',
+            r'Never invent token metrics or claim measured savings without evidence',
+            r'If the runtime reports a nearby or reached usage limit, checkpoint and stop',
+        )
+        for number, rule in enumerate(rules, 1):
+            with self.subTest(rule=number):
+                self.assertRegex(shared, rule)
+        for safeguard in (
+                'Keep explicit approval',
+                'cost does not waive either',
+                'Models and permissions remain inherited',
+                'Preserve earlier evidence',
+                'Do not retry, start agents or raise model/effort',
+                'If saving is unavailable, return the checkpoint in chat'):
+            with self.subTest(safeguard=safeguard):
+                self.assertIn(safeguard, shared)
+
+    def test_context_is_progressive_and_has_one_operational_source(self):
+        root_agents = ' '.join((ROOT / 'AGENTS.md').read_text(encoding='utf-8').split())
+        root_claude = ' '.join((ROOT / 'CLAUDE.md').read_text(encoding='utf-8').split())
+        shared = ' '.join((ROOT / 'ai-infra/templates/instructions/AGENTS.md')
+                          .read_text(encoding='utf-8').split())
+        claude = ' '.join((ROOT / 'ai-infra/templates/instructions/CLAUDE.md')
+                          .read_text(encoding='utf-8').split())
+        workflow = ' '.join((ROOT / 'docs/ai/WORKFLOW-1.2.0.md')
+                            .read_text(encoding='utf-8').split())
+        manager = ' '.join((ROOT / 'docs/ai/AI-PROJECT-MANAGER.md')
+                           .read_text(encoding='utf-8').split())
+
+        for entry in (root_agents, root_claude, claude):
+            with self.subTest(entry=entry[:80]):
+                self.assertNotRegex(entry.lower(),
+                                    r'read.{0,80}(?:readme|workflow).{0,50}(?:every task|in full|before project work)')
+        self.assertIn('Consult README, workflow history, specialist contracts and Skills only when the task needs them',
+                      root_agents)
+        self.assertIn('Do not read README, workflow history, every agent contract or every Skill wholesale by default',
+                      shared)
+        self.assertIn('single source for safety, Phase A and Phase B', claude)
+        self.assertIn('single source of the orchestration policy', shared)
+        self.assertIn('simple tasks may finish in one response', shared.lower())
+        self.assertIn('contrato normativo para agentes e Tech Leads', workflow)
+        self.assertIn('única fonte: o template compartilhado', manager)
+        entry_references = {
+            'AGENTS.md': 'ai-infra/templates/instructions/AGENTS.md',
+            'CLAUDE.md': '@AGENTS.md',
+            'ai-infra/templates/instructions/CLAUDE.md': '.ai-infra/instructions/AGENTS.md',
+        }
+        for relative, reference in entry_references.items():
+            with self.subTest(entry=relative):
+                text = ' '.join((ROOT / relative).read_text(encoding='utf-8').split())
+                self.assertIn(reference, text)
+                self.assertNotRegex(text, r'one simultaneous specialist|Documentation-only changes need no product regression|Run the complete suite only when impact and risk justify it')
+        readme = (ROOT / 'README.md').read_text(encoding='utf-8')
+        self.assertIn('template compartilhado', readme)
+        self.assertNotIn('no máximo dois simultâneos', readme)
+        self.assertNotRegex(shared, r'at most two specialists|full regression once at the end')
+        # Approval, permissions, reviewer tools, inherited models and existing
+        # catalog coverage remain independently checked by the original tests.
+
+    def test_native_bridges_and_no_universal_readonly_delegation_gate(self):
+        script = (ROOT / 'scripts/ai/ai-infra.ps1').read_text(encoding='utf-8')
+        self.assertIn("@('AGENTS.md','CLAUDE.md')", script)
+        self.assertIn('read .ai-infra/instructions/AGENTS.md', script)
+        self.assertIn('also read .ai-infra/instructions/CLAUDE.md', script)
+        for path in (ROOT / 'ai-infra/templates').rglob('*'):
+            if not path.is_file():
+                continue
+            text = ' '.join(path.read_text(encoding='utf-8').split())
+            self.assertNotRegex(text.lower(), r'only delegate.*read-only|require.*sandbox_mode.?=.?.?read-only')
+            self.assertNotIn('approval_policy=never', text)
+        # These checks prove declared contracts only, not extension loading,
+        # real delegation, model obedience, UNC access or per-agent isolation.
+
 
 
 if __name__ == '__main__':

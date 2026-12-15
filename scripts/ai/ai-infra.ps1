@@ -1,6 +1,6 @@
 #requires -Version 5.1
 <#
-Personal, opt-in AI infrastructure. No global tool configuration or Skills writes.
+Personal, opt-in AI infrastructure. No global tool configuration or profile Skills writes.
 Default: status/check only. See docs/ai/AI-PROJECT-MANAGER.md.
 #>
 [CmdletBinding(SupportsShouldProcess)]
@@ -26,9 +26,11 @@ $libraryRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
 $reviewers = @('codebase-explorer','security-reviewer','qa-auditor','ui-ux-designer')
 $implementers = @('application-implementer','frontend-implementer','test-engineer')
 $roles = $reviewers + $implementers
-$allComponents = @('tech-lead-codex','tech-lead-claude') + $roles + @('shared-instructions')
+$skillNames = @('integration-reliability','data-persistence-integrity','requirements-workflow-analysis','testing-strategy','operations-release-safety')
+$allComponents = @('tech-lead-codex','tech-lead-claude') + $roles + @('shared-instructions','universal-skills')
 $knownPaths = @('AGENTS.md','CLAUDE.md','.ai-infra/instructions/AGENTS.md','.ai-infra/instructions/CLAUDE.md')
 foreach ($role in $roles) { $knownPaths += ".codex/agents/$role.toml", ".claude/agents/$role.md" }
+foreach ($skill in $skillNames) { $knownPaths += ".agents/skills/$skill/SKILL.md", ".claude/skills/$skill/SKILL.md" }
 $plan = New-Object Collections.ArrayList
 $locks = New-Object Collections.ArrayList
 $snapshots = @{}
@@ -279,6 +281,12 @@ function Assert-Metadata($Value, [bool]$IsManifest) {
         if ($Value.components -contains $role) {
             if ($Value.components -contains 'tech-lead-codex') { $required += ".codex/agents/$role.toml" }
             if ($Value.components -contains 'tech-lead-claude') { $required += ".claude/agents/$role.md" }
+        }
+    }
+    if ($Value.components -contains 'universal-skills') {
+        foreach ($skill in $skillNames) {
+            if ($Value.components -contains 'tech-lead-codex') { $required += ".agents/skills/$skill/SKILL.md" }
+            if ($Value.components -contains 'tech-lead-claude') { $required += ".claude/skills/$skill/SKILL.md" }
         }
     }
     foreach ($path in $required) {
@@ -569,6 +577,8 @@ try {
                 Write-Output "[DIVERGED/MISSING] $($file.path) - preserved; manual reconciliation required."
                 $templateRelative = $null
                 if ($file.path.StartsWith('.ai-infra/instructions/')) { $templateRelative = $file.path.Substring(10) }
+                elseif ($file.path.StartsWith('.agents/skills/')) { $templateRelative = $file.path.Substring(8) }
+                elseif ($file.path.StartsWith('.claude/skills/')) { $templateRelative = $file.path.Substring(8) }
                 elseif ($file.path.StartsWith('.codex/')) { $templateRelative = $file.path.Substring(1) }
                 elseif ($file.path.StartsWith('.claude/')) { $templateRelative = $file.path.Substring(1) }
                 if ($templateRelative) {
@@ -626,6 +636,12 @@ try {
             if ($selected -contains $role) {
                 if ($selected -contains 'tech-lead-codex') { $sources[".codex/agents/$role.toml"]="codex/agents/$role.toml" }
                 if ($selected -contains 'tech-lead-claude') { $sources[".claude/agents/$role.md"]="claude/agents/$role.md" }
+            }
+        }
+        if ($selected -contains 'universal-skills') {
+            foreach ($skill in $skillNames) {
+                if ($selected -contains 'tech-lead-codex') { $sources[".agents/skills/$skill/SKILL.md"]="skills/$skill/SKILL.md" }
+                if ($selected -contains 'tech-lead-claude') { $sources[".claude/skills/$skill/SKILL.md"]="skills/$skill/SKILL.md" }
             }
         }
         foreach ($relative in $sources.Keys) {
