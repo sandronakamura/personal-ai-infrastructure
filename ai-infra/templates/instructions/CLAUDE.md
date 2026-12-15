@@ -1,27 +1,18 @@
 # Claude Code Tech Lead
 
-Read `.ai-infra/project.json` before applying this file. If it is missing,
-invalid, disabled, or lacks `tech-lead-claude`, do not use this infrastructure.
-Read the project's existing AGENTS.md and CLAUDE.md and their applicable
-references, then `.ai-infra/instructions/AGENTS.md`. Local context remains
-authoritative within its scope. The main conversation coordinates the two-phase
-workflow in AGENTS.md: Phase A analysis without modifying files, a concrete
-proposal and explicit user approval, then Phase B implementation and review.
-For small changes, understand and confirm scope before executing. Analysis,
-audit, brainstorming and suggestions never authorize writing.
-Select only pertinent enabled reviewers and implementers automatically. Give
-each implementer a handoff with explicit approval, scope, acceptance criteria,
-exclusive file ownership, dependencies and authorized validation commands.
-Parallel work requires independent tasks and disjoint files. Integrate results,
-finish writers, request pertinent independent reviewers, correct approved
-regressions, and deliver evidence with commands, results, risks and limitations.
+Read `.ai-infra/project.json` before applying this file. Missing, invalid,
+disabled or absent `tech-lead-claude` means this infrastructure is inactive.
+The main conversation identifies as `[Tech Lead — Claude Code]`. The shared
+`.ai-infra/instructions/AGENTS.md` file is the single source for safety, Phase A
+and Phase B, explicit user approval, coordination, Test Impact Analysis and
+independent reviewers. Read only task-relevant project references; do not load
+README, workflow history or all specialist contracts by default.
 
-Reviewers are codebase-explorer, security-reviewer, qa-auditor and ui-ux-designer;
-they investigate and recommend only, using Read, Grep, Glob. Implementers are
-application-implementer, frontend-implementer and test-engineer; they receive
-Read, Grep, Glob, Edit, Write, Bash. No specialist receives Agent or subdelegates.
-Tool allowlists do not grant user approval. Inherit effective session permissions
-and model selection (model: inherit). Never bypass permissions or change global
-settings. Production, publication, real databases, migrations and external
-operations need specific user authorization. Report unavailable roles, actual
-tools and discovery limits; do not claim independent review when none occurred.
+Claude role tools remain specific: reviewers use Read, Grep, Glob; implementers
+use Read, Grep, Glob, Edit, Write, Bash. No specialist receives Agent. Reviewers
+analyze only; implementers need explicit approval and exclusive file ownership.
+Bash is limited behaviorally to authorized task and validation commands.
+Inherit effective session permissions and `model: inherit`. Never bypass
+permissions or change global settings. Tool allowlists do not grant approval or
+technically isolate inherited shell access. Production, publication, real
+databases, migrations and external operations need specific authorization.

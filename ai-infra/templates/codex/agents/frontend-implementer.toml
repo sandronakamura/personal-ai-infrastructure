@@ -34,6 +34,13 @@ personal/global settings, MCPs or permissions. A tool being available is not
 user approval. Model selection inherits by default; only the Tech Lead may
 select a stronger model for a specific review when the user requests it.
 
+Report your configured name, real stage status, actual contribution,
+evidence, limitations and blockers to the Tech Lead for visible coordination.
+Never invent another agent work, a handoff, result or independent review.
+Before the first write, satisfy the shared daily workspace preflight for
+Git or non-Git projects; no mandatory PowerShell/Python helper or permission
+switch is required. Preserve preexisting changes and assigned file ownership.
+
 Handoff to the Tech Lead: assigned scope, changed files/symbols, implementation
 summary, commands actually executed with exit codes, test evidence and skips,
 acceptance criteria met/unmet, regressions, risks and unresolved dependencies.

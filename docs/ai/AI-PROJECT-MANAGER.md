@@ -1,5 +1,21 @@
 # AI Project Manager
 
+**Versão atual: 1.2.0.** Consulte a [auditoria, contrato e atualização
+1.1.0 → 1.2.0](WORKFLOW-1.2.0.md), com comandos para PalavraDoSenhor e limites
+de validação. Auditorias e seções 1.0.0/1.1.0 abaixo são registros históricos.
+
+O contrato operacional atual tem uma única fonte: o template compartilhado
+de instruções. Este guia reúne arquitetura e histórico; consulte-o somente para
+questões de instalação, integridade, recuperação ou limites. Ele não é carregado
+automaticamente pelas extensões. As evidências da tentativa anterior foram
+preservadas na pasta arquivada `.ai-audit/cost-aware-20261214/`; seus logs incompletos não comprovam a
+conclusão da execução. Não há medição de economia de tokens.
+
+As evidências locais foram retiradas do checkout e arquivadas com SHA-256
+conferido em `%LOCALAPPDATA%\PersonalAIInfrastructure\audit\1.2.0\final-release-*\.ai-audit\`.
+Referências históricas a `.ai-audit/` neste guia são relativas a esse arquivo
+externo e não são dependências de instalação ou execução.
+
 Gerenciador pessoal opt-in para Windows PowerShell 5.1 Desktop/.NET Framework.
 PowerShell 7 é recusado nesta versão; seu adaptador nativo não foi validado.
 O adaptador pode ser reutilizado na mesma sessão somente se seu hash de fonte
@@ -17,6 +33,7 @@ ai-infra/
   templates/
     codex/agents/        sete TOMLs universais
     claude/agents/       sete agentes Markdown universais
+    skills/             cinco Skills locais universais
     instructions/
       AGENTS.md          política compartilhada e Tech Lead
       CLAUDE.md          entrada do Tech Lead Claude
@@ -29,13 +46,16 @@ O script resolve a biblioteca relativamente à própria localização. Para usá
 fora deste checkout, mantenha essa estrutura em uma distribuição separada.
 Ele não importa código da aplicação nem usa os especialistas específicos OMNI.
 A migração 1.0.0 preservou as definições originais. A evolução 1.1.0 atualiza
-agentes e instruções; Skills permanecem independentes e não são alteradas.
+agentes e instruções. A versão 1.2.0 acrescenta `universal-skills` para
+distribuição local; Skills pessoais permanecem independentes e intactas.
 
 Em um projeto ativado, instala por padrão:
 
 ```text
 .codex/agents/{codebase-explorer,security-reviewer,qa-auditor,ui-ux-designer,application-implementer,frontend-implementer,test-engineer}.toml
 .claude/agents/{codebase-explorer,security-reviewer,qa-auditor,ui-ux-designer,application-implementer,frontend-implementer,test-engineer}.md
+.agents/skills/<nome>/SKILL.md    cinco Skills, quando universal-skills + Codex
+.claude/skills/<nome>/SKILL.md    cinco Skills, quando universal-skills + Claude
 .ai-infra/instructions/{AGENTS,CLAUDE}.md
 .ai-infra/project.json
 AGENTS.md                 bloco de integração acrescentado
@@ -108,8 +128,8 @@ $components = @('tech-lead-codex', 'codebase-explorer', 'shared-instructions')
 
 Componentes aceitos: `tech-lead-codex`, `tech-lead-claude`, `codebase-explorer`,
 `security-reviewer`, `qa-auditor`, `ui-ux-designer`, `application-implementer`,
-`frontend-implementer`, `test-engineer`, `shared-instructions`.
-Sem `-Components`, a primeira ativação seleciona os dez componentes; instalações existentes
+`frontend-implementer`, `test-engineer`, `shared-instructions`, `universal-skills`.
+Sem `-Components`, a primeira ativação seleciona os onze componentes; instalações existentes
 preservam a seleção. `-Components` só é aceito por `enable` e representa a seleção
 completa desejada. Desmarcar componentes preserva seus arquivos e hashes; seus
 guardas consultam a seleção atual. Especialistas são instalados somente para
@@ -138,8 +158,11 @@ mesmo quando idênticos ao template.
 
 Os Tech Leads devem ler o contexto local e suas referências. As instruções
 universais não incluem regras, caminhos ou overlays OMNI. Skills universais
-instaladas no perfil continuam independentes; o gerenciador não lê, copia,
-atualiza ou remove Skills. Elas são selecionadas conforme pertinência.
+instaladas no perfil continuam independentes e não são lidas nem alteradas.
+O componente opcional `universal-skills` distribui cinco cópias locais com
+propriedade registrada, hashes e recuperação, conforme os Tech Leads selecionados.
+Elas são selecionadas progressivamente conforme pertinência. Instalações 1.1.0
+precisam selecionar esse componente explicitamente para recebê-las.
 
 ## Atualização, personalizações e desativação
 
@@ -381,8 +404,8 @@ e não são substituídas por parsing TOML ou inspeção das instruções.
 
 ### Resultado da implementação inicial em 2026-12-13
 
-Workspace `C:\Users\sandro.chen\omniit-codex`, branch
-`feature/ai-project-manager`, HEAD `8dfab5a34dd5dabe0db7c51f2c293832e0690a03`.
+Implementação histórica em projeto consumidor; a identificação do checkout
+e da revisão permanece apenas nas evidências locais arquivadas.
 Preflight aprovado antes da escrita; nenhum commit ou push.
 
 - `python -B scripts/ai/validate-ai-infra.py`: execução completa de **23 testes**,
@@ -563,7 +586,10 @@ Espera aprovação explícita, como “Pode implementar” ou “Aprovado, execu
 Análise, auditoria, brainstorming, sugestões, silêncio e aprovação dos revisores
 não autorizam implementação. Mudança material de escopo exige nova aprovação.
 
-Na **Fase B**, o Tech Lead atribui tarefas somente aos implementadores necessários:
+Na **Fase B**, o Tech Lead resolve tarefas simples diretamente; quando a
+delegação agregar conhecimento necessário, distribui tarefas somente aos
+implementadores pertinentes, conforme o contrato vigente em
+`WORKFLOW-1.2.0.md`:
 
 | Agente | Escopo e limites |
 |---|---|
@@ -571,8 +597,11 @@ Na **Fase B**, o Tech Lead atribui tarefas somente aos implementadores necessár
 | frontend-implementer | Interfaces, componentes, design system, UX/UI, responsividade, acessibilidade, estados e APIs existentes; preserva identidade visual; regras/persistência exigem delegação específica |
 | test-engineer | Testes unitários, integração e E2E, fixtures sintéticas, validação autorizada, regressões, cobertura e evidências; não altera produção para fazer testes passarem |
 
-Cada handoff contém aprovação explícita e escopo aprovado, tarefa, critérios de
-aceite, arquivos sob propriedade exclusiva, dependências e comandos autorizados.
+Cada handoff começa com conclusão, evidência, impacto e recomendação. Acrescenta
+aprovação, escopo, proprietário, critérios, dependências e comandos apenas quando
+necessários para executar a tarefa com segurança. Consulte o contrato Cost-Aware
+vigente em `WORKFLOW-1.2.0.md`; aplique Test Impact Analysis antes de escolher
+testes e não rode regressão completa por rotina em alterações documentais/templates.
 Um único agente possui cada arquivo por vez; arquivos compartilhados exigem
 serialização e transferência explícita após o escritor anterior terminar.
 Paralelismo só ocorre em tarefas independentes. Os agentes devolvem resumo,
@@ -655,14 +684,22 @@ herança real de modelos nem qualidade de implementação/revisão por modelos.
 Os arquivos de evidência locais ficam em `.ai-audit/native-discovery/` e são
 ignorados pelo Git. Nenhuma configuração global foi alterada.
 
-### Atualizar OMNI e PalavraDoSenhor
+### Atualizar projetos em diretórios locais
 
 Procedimento para execução futura, somente com autorização para cada projeto.
 Nenhum desses projetos foi acessado ou alterado nesta entrega. Não use caminhos
 supostos: informe o caminho real explicitamente na ocasião.
 
+O gerenciador atende somente diretórios locais, com ou sem Git, e rejeita UNC
+e unidades mapeadas. PalavraDoSenhor pode seguir este procedimento. O OMNI
+mantém agentes versionados em seu próprio repositório e os atualiza via Git,
+sem instalação pelo gerenciador central.
+
 ```powershell
-$manager = 'C:\Users\sandro.chen\personal-ai-infrastructure\scripts\ai\ai-infra.ps1'
+$distribution = Read-Host 'Caminho absoluto do checkout Personal AI Infrastructure 1.2.0'
+if ([string]::IsNullOrWhiteSpace($distribution)) { throw 'Checkout obrigatório.' }
+$manager = Join-Path $distribution 'scripts/ai/ai-infra.ps1'
+if (-not (Test-Path -LiteralPath $manager -PathType Leaf)) { throw 'Gerenciador não encontrado no checkout informado.' }
 $project = 'C:\Projetos\ExemploAutorizado' # substituir pelo alvo autorizado
 & $manager status -ProjectPath $project
 & $manager doctor -ProjectPath $project
